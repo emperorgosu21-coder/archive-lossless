@@ -3,12 +3,25 @@ import http from "node:http";
 const PORT = process.env.PORT || 3000;
 const BASE = "https://archive.org";
 
+
 const manifest = {
   id: "in.kouzu.archive.lossless.render",
   name: "Archive Lossless",
   version: "1.0.0",
+  description: "Internet Archive FLAC music source for BitChord",
   resources: ["search", "stream"],
-  allowDownloads: 0
+  allowDownloads: 0,
+  settings: [
+    {
+      key: "quality",
+      type: "select",
+      default: "lossless",
+      options: [
+        { label: "Lossless FLAC", value: "lossless" },
+        { label: "High Quality", value: "high" }
+      ]
+    }
+  ]
 };
 
 function json(res, data, status = 200) {
