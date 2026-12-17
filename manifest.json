@@ -1,0 +1,29 @@
+
+{
+  "id": "in.kouzu.archive.lossless.render",
+  "name": "Archive Lossless",
+  "version": "1.0.0",
+  "description": "Internet Archive FLAC music source for BitChord",
+  "resources": [
+    "search",
+    "stream"
+  ],
+  "allowDownloads": 0,
+  "settings": [
+    {
+      "key": "quality",
+      "type": "select",
+      "default": "lossless",
+      "options": [
+        {
+          "label": "Lossless FLAC",
+          "value": "lossless"
+        },
+        {
+          "label": "High Quality",
+          "value": "high"
+        }
+      ]
+    }
+  ]
+}
