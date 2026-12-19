@@ -62,17 +62,85 @@ function audioUrl(identifier, filename) {
 }
 
 
+
 async function searchMusic(query) {
-  const term = query.replace(/[^\p{L}\p{N}\s'-]/gu, " ").trim();
+  const term = query
+    .replace(/[^\p{L}\p{N}\s'-]/gu, " ")
+    .trim();
 
   if (!term) return [];
 
   const params = new URLSearchParams({
     q: `mediatype:audio AND "${term}"`,
-    "fl[]": "identifier,title,contributor,year,licenseurl",
+    "fl[]": "identifier,title,creator,contributor,year,licenseurl",
     rows: "30",
     page: "1",
     output: "json"
+  });
+
+  const response = await fetch(
+    `${BASE}/advancedsearch.php?${params}`
+  );
+
+  if (!response.ok) {
+    throw new Error("Archive search failed");
+  }
+
+  const data = await response.json();
+  const docs = data.response?.docs || [];
+  const tracks = [];
+
+  for (const item of docs) {
+    try {
+      const metaResponse = await fetch(
+        `${BASE}/metadata/${encodeURIComponent(item.identifier)}`
+      );
+
+      if (!metaResponse.ok) continue;
+
+      const metadata = await metaResponse.json();
+
+      if (!isAllowedLicense(metadata.metadata?.licenseurl)) {
+        continue;
+      }
+
+      const files = metadata.files || [];
+
+      const flacs = files.filter(file =>
+        file.name?.toLowerCase().endsWith(".flac") &&
+        !file.name.includes("/") &&
+        file.source === "original"
+      );
+
+      for (const file of flacs.slice(0, 1)) {
+        tracks.push({
+          id: encodeTrack(item.identifier, file.name),
+          title: file.name
+            .replace(/\.flac$/i, "")
+            .replace(/[_-]+/g, " "),
+          artist:
+            metadata.metadata?.creator ||
+            item.creator ||
+            item.contributor ||
+            "Unknown Artist",
+          album: metadata.metadata?.album || item.title || "",
+          duration: 0,
+          artworkURL:
+            `${BASE}/services/img/${encodeURIComponent(item.identifier)}`,
+          format: "flac",
+          audioQuality: "LOSSLESS"
+        });
+      }
+    } catch (error) {
+      console.error("Item skipped:", error.message);
+    }
+
+    if (tracks.length >= 10) break;
+  }
+
+  return tracks;
+}
+
   });
 
   const response = await fetch(
