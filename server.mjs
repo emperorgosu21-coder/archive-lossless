@@ -3,22 +3,22 @@ import http from "node:http";
 const PORT = process.env.PORT || 3000;
 const BASE = "https://archive.org";
 
-
 const manifest = {
   id: "in.kouzu.archive.lossless.render",
   name: "Archive Lossless",
   version: "1.0.0",
-  description: "Internet Archive FLAC music source for BitChord",
+  description: "Internet Archive FLAC music source for ReChord",
   resources: ["search", "stream"],
   allowDownloads: 0,
   settings: [
     {
       key: "quality",
+      name: "Audio quality",
       type: "select",
       default: "lossless",
       options: [
-        { label: "Lossless FLAC", value: "lossless" },
-        { label: "High Quality", value: "high" }
+        { value: "lossless", label: "Lossless" },
+        { value: "high", label: "High quality" }
       ]
     }
   ]
@@ -26,45 +26,38 @@ const manifest = {
 
 function json(res, data, status = 200) {
   res.writeHead(status, {
-    "Content-Type": "application/json",
-    "Cache-Control": "no-store",
-    "Access-Control-Allow-Origin": "*"
+    "Content-Type": "application/json; charset=utf-8",
+    "Access-Control-Allow-Origin": "*",
+    "Cache-Control": "no-store"
   });
   res.end(JSON.stringify(data));
 }
 
 function encodeTrack(identifier, filename) {
-  return Buffer.from(
-    JSON.stringify({ identifier, filename })
-  ).toString("base64url");
+  return Buffer.from(JSON.stringify({ identifier, filename })).toString("base64url");
 }
 
-function decodeTrack(id) {
-  return JSON.parse(
-    Buffer.from(id, "base64url").toString("utf8")
-  );
+function decodeTrack(value) {
+  try {
+    return JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
 }
 
 function isAllowedLicense(value) {
   const license = String(value || "").toLowerCase();
-
-  return license.includes("creativecommons.org") ||
-         license.includes("publicdomain");
+  return license.includes("creativecommons.org") || license.includes("publicdomain");
 }
 
 function audioUrl(identifier, filename) {
-  const safeName = filename
-    .split("/")
-    .map(encodeURIComponent)
-    .join("/");
-
-  return `${BASE}/download/${encodeURIComponent(identifier)}/${safeName}`;
+  const encodedIdentifier = encodeURIComponent(identifier);
+  const encodedFilename = filename.split("/").map(encodeURIComponent).join("/");
+  return `${BASE}/download/${encodedIdentifier}/${encodedFilename}`;
 }
 
-
-
 async function searchMusic(query) {
-  const term = query
+  const term = String(query || "")
     .replace(/[^\p{L}\p{N}\s'-]/gu, " ")
     .trim();
 
@@ -72,19 +65,14 @@ async function searchMusic(query) {
 
   const params = new URLSearchParams({
     q: `mediatype:audio AND format:FLAC AND "${term}"`,
-    "fl[]": "identifier,title,creator,contributor,year,licenseurl",
-    rows: "30",
+    "fl[]": "identifier,title,creator,contributor,year",
+    rows: "50",
     page: "1",
     output: "json"
   });
 
-  const response = await fetch(
-    `${BASE}/advancedsearch.php?${params}`
-  );
-
-  if (!response.ok) {
-    throw new Error("Archive search failed");
-  }
+  const response = await fetch(`${BASE}/advancedsearch.php?${params}`);
+  if (!response.ok) throw new Error("Archive.org search failed");
 
   const data = await response.json();
   const docs = data.response?.docs || [];
@@ -92,175 +80,36 @@ async function searchMusic(query) {
 
   for (const item of docs) {
     try {
+      if (!item.identifier) continue;
+
       const metaResponse = await fetch(
         `${BASE}/metadata/${encodeURIComponent(item.identifier)}`
       );
-
       if (!metaResponse.ok) continue;
 
       const metadata = await metaResponse.json();
-
-      if (!isAllowedLicense(metadata.metadata?.licenseurl)) {
-        continue;
-      }
+      if (!isAllowedLicense(metadata.metadata?.licenseurl)) continue;
 
       const files = metadata.files || [];
-
-      const flacs = files.filter(file =>
-        file.name?.toLowerCase().endsWith(".flac") &&
-        !file.name.includes("/") &&
+      const flac = files.find(file =>
+        String(file.name || "").toLowerCase().endsWith(".flac") &&
         file.source === "original"
       );
+      if (!flac) continue;
 
-      for (const file of flacs.slice(0, 1)) {
-        tracks.push({
-          id: encodeTrack(item.identifier, file.name),
-          title: file.name
-            .replace(/\.flac$/i, "")
-            .replace(/[_-]+/g, " "),
-          artist:
-            metadata.metadata?.creator ||
-            item.creator ||
-            item.contributor ||
-            "Unknown Artist",
-          album: metadata.metadata?.album || item.title || "",
-          duration: 0,
-          artworkURL:
-            `${BASE}/services/img/${encodeURIComponent(item.identifier)}`,
-          format: "flac",
-          audioQuality: "LOSSLESS"
-        });
-      }
-    } catch (error) {
-      console.error("Item skipped:", error.message);
-    }
-
-    if (tracks.length >= 10) break;
-  }
-
-  return tracks;
-}
-
-  });
-
-  const response = await fetch(
-    `${BASE}/advancedsearch.php?${params}`
-  );
-
-  if (!response.ok) throw new Error("Archive search failed");
-
-  const data = await response.json();
-  const docs = data.response?.docs || [];
-
-  const tracks = [];
-
-  for (const item of docs) {
-    try {
-      const metaResponse = await fetch(
-        `${BASE}/metadata/${encodeURIComponent(item.identifier)}`
-      );
-
-      if (!metaResponse.ok) continue;
-
-      const metadata = await metaResponse.json();
-
-      const license = metadata.metadata?.licenseurl;
-
-      if (!isAllowedLicense(license)) continue;
-
-      const files = metadata.files || [];
-
-      const flacs = files.filter(file =>
-        file.name?.toLowerCase().endsWith(".flac") &&
-        !file.name.includes("/") &&
-        file.source === "original"
-      );
-
-      for (const file of flacs.slice(0, 1)) {
-        tracks.push({
-          id: encodeTrack(item.identifier, file.name),
-          title: file.name.replace(/\.flac$/i, "").replace(/[_-]+/g, " "),
-          artist: metadata.metadata?.creator || item.contributor || "Unknown Artist",
-          album: metadata.metadata?.album || item.title || "",
-          duration: Number(file.length) || 0,
-          artworkURL: `${BASE}/services/img/${encodeURIComponent(item.identifier)}`,
-          format: "flac",
-          audioQuality: "LOSSLESS"
-        });
-      }
-
-    } catch (error) {
-      console.error("Item skipped:", error.message);
-    }
-
-    if (tracks.length >= 10) break;
-  }
-
-  return tracks;
-}
-);
-
-  const response = await fetch(
-    `${BASE}/advancedsearch.php?${params}`
-  );
-
-  if (!response.ok) throw new Error("Archive search failed");
-
-  const data = await response.json();
-  const docs = data.response?.docs || [];
-
-  const tracks = [];
-
-  for (const item of docs) {
-    if (!isAllowedLicense(item.licenseurl)) continue;
-
-    try {
-      const metaResponse = await fetch(
-        `${BASE}/metadata/${encodeURIComponent(item.identifier)}`
-      );
-
-      if (!metaResponse.ok) continue;
-
-      const metadata = await metaResponse.json();
-      const files = metadata.files || [];
-
-      const flacs = files.filter(file =>
-        file.name?.toLowerCase().endsWith(".flac") &&
-        !file.name.includes("/")
-      );
-
-      if (!flacs.length) continue;
-
-      const words = query.toLowerCase().split(/\s+/);
-
-      flacs.sort((a, b) => {
-        const score = file =>
-          words.reduce((n, word) =>
-            n + (file.name.toLowerCase().includes(word) ? 1 : 0), 0
-          );
-
-        return score(b) - score(a);
-      });
-
-      const file = flacs[0];
-
-      const cleanTitle = file.name
-        .replace(/\.flac$/i, "")
-        .replace(/[_-]+/g, " ");
-
+      const filename = flac.name.split("/").pop();
       tracks.push({
-        id: encodeTrack(item.identifier, file.name),
-        title: cleanTitle || item.title || "Unknown Track",
-        artist: item.creator || "Unknown Artist",
-        album: item.album || item.title || "",
-        duration: Number(file.length) || 0,
+        id: encodeTrack(item.identifier, flac.name),
+        title: filename.replace(/\.flac$/i, "").replace(/[_-]+/g, " "),
+        artist: metadata.metadata?.creator || item.creator || item.contributor || "Unknown Artist",
+        album: metadata.metadata?.album || item.title || "",
+        duration: Number(flac.length || 0),
         artworkURL: `${BASE}/services/img/${encodeURIComponent(item.identifier)}`,
         format: "flac",
         audioQuality: "LOSSLESS"
       });
-
     } catch (error) {
-      console.error("Item skipped:", error.message);
+      console.error("Item skipped:", item.identifier, error.message);
     }
 
     if (tracks.length >= 10) break;
@@ -270,96 +119,76 @@ async function searchMusic(query) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
+  const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
 
-  try {
-    if (url.pathname === "/") {
-      return json(res, {
-        service: "Archive Lossless",
-        status: "online"
-      });
-    }
+  if (req.method === "OPTIONS") {
+    res.writeHead(204, {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type"
+    });
+    return res.end();
+  }
 
-    if (url.pathname === "/health") {
-      return json(res, {
-        ok: true,
-        service: "archive-lossless"
-      });
-    }
+  if (url.pathname === "/" || url.pathname === "/health") {
+    return json(res, { ok: true, service: "archive-lossless", status: "online" });
+  }
 
-    if (url.pathname === "/manifest.json") {
-      return json(res, manifest);
-    }
+  if (url.pathname === "/manifest.json") {
+    return json(res, manifest);
+  }
 
-    if (url.pathname === "/search") {
-      const query = (url.searchParams.get("q") || "").trim();
-
-      if (!query) {
-        return json(res, { tracks: [] });
-      }
-
-      const tracks = await searchMusic(query);
-
+  if (url.pathname === "/search") {
+    try {
+      const tracks = await searchMusic(url.searchParams.get("q") || "");
       return json(res, { tracks });
+    } catch (error) {
+      console.error("Search error:", error);
+      return json(res, { error: "Search failed", message: error.message, tracks: [] }, 500);
     }
+  }
 
-    if (url.pathname.startsWith("/stream/")) {
-      const id = decodeURIComponent(
-        url.pathname.slice("/stream/".length)
-      );
-
-      const { identifier, filename } = decodeTrack(id);
-
-      if (!identifier || !filename || !filename.toLowerCase().endsWith(".flac")) {
-        return json(res, { error: "Invalid FLAC track" }, 400);
+  if (url.pathname.startsWith("/stream/")) {
+    try {
+      const encodedId = url.pathname.slice("/stream/".length);
+      const track = decodeTrack(encodedId);
+      if (!track?.identifier || !track?.filename || !track.filename.toLowerCase().endsWith(".flac")) {
+        return json(res, { error: "Invalid track" }, 400);
       }
 
       const metaResponse = await fetch(
-        `${BASE}/metadata/${encodeURIComponent(identifier)}`
+        `${BASE}/metadata/${encodeURIComponent(track.identifier)}`
       );
-
-      if (!metaResponse.ok) {
-        return json(res, { error: "Recording unavailable" }, 404);
-      }
+      if (!metaResponse.ok) return json(res, { error: "Track metadata unavailable" }, 404);
 
       const metadata = await metaResponse.json();
-
       if (!isAllowedLicense(metadata.metadata?.licenseurl)) {
-        return json(res, { error: "License not verified" }, 403);
+        return json(res, { error: "Track is not marked with an accepted license" }, 403);
       }
 
-      const fileExists = (metadata.files || []).some(
-        file => file.name === filename &&
-                file.name.toLowerCase().endsWith(".flac")
-      );
-
-      if (!fileExists) {
-        return json(res, { error: "FLAC file not found" }, 404);
+      const file = (metadata.files || []).find(item => item.name === track.filename);
+      if (!file || file.source !== "original" || !String(file.name).toLowerCase().endsWith(".flac")) {
+        return json(res, { error: "Original FLAC file not found" }, 404);
       }
 
       return json(res, {
-        url: audioUrl(identifier, filename),
+        url: audioUrl(track.identifier, track.filename),
         format: "flac",
-        quality: "Lossless FLAC",
-        codec: "flac",
-        container: "flac",
-        manifest: "none",
+        quality: "Original Lossless",
+        codec: "FLAC",
+        container: "FLAC",
+        manifest: null,
         encrypted: false
       });
+    } catch (error) {
+      console.error("Stream error:", error);
+      return json(res, { error: "Stream lookup failed", message: error.message }, 500);
     }
-
-    return json(res, { error: "Not found" }, 404);
-
-  } catch (error) {
-    console.error(error);
-
-    return json(res, {
-      error: "Server error",
-      message: error.message
-    }, 500);
   }
+
+  return json(res, { error: "Not found" }, 404);
 });
 
-server.listen(PORT, "0.0.0.0", () => {
-  console.log(`Archive Lossless running on port ${PORT}`);
+server.listen(PORT, () => {
+  console.log(`Archive Lossless listening on port ${PORT}`);
 });
