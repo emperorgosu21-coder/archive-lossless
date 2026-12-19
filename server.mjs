@@ -71,7 +71,7 @@ async function searchMusic(query) {
   if (!term) return [];
 
   const params = new URLSearchParams({
-    q: `mediatype:audio AND "${term}"`,
+    q: `mediatype:audio AND format:FLAC AND "${term}"`,
     "fl[]": "identifier,title,creator,contributor,year,licenseurl",
     rows: "30",
     page: "1",
